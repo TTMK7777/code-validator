@@ -9,11 +9,8 @@
 # 仕様・ignore 運用: claude-code-agents/docs/supply-chain-runbook.md
 name: pip-audit
 on:
+  # paths で絞らない。絞ると、対象外の PR ではチェックが出ず、必須にした時に PR が止まったままになる
   pull_request:
-    paths:
-      - "**/requirements*.txt"
-      - "**/pyproject.toml"
-      - ".github/workflows/pip-audit.yml"
   schedule:
     - cron: "0 21 * * 0" # 月曜 6:00 JST
   workflow_dispatch:

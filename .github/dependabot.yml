@@ -1,11 +1,16 @@
+# 版の更新は月 1 回、種類ごとに 1 本の PR にまとめる（毎週・1 部品ずつだと PR の 6 割が更新になっていた）。
+# まとめるのは version updates だけ。脆弱性の修正（security updates）は、今までどおり見つかったら別の PR で届く。
+# codeql-action の init と analyze は同じ版でないと失敗する。1 本にまとめるので、版がずれることも無い。
 version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    groups:
+      pip:
+        applies-to: version-updates
+        patterns: ["*"]
     labels:
       - "dependencies"
       - "python"
@@ -16,15 +21,11 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 3
-    # codeql-action の init と analyze は同じ版でないと失敗する。別々の PR で
-    # analyze だけ上がり、11-15 以降 CodeQL が赤のままだった。
+      interval: "monthly"
     groups:
-      codeql-action:
-        patterns:
-          - "github/codeql-action*"
+      github-actions:
+        applies-to: version-updates
+        patterns: ["*"]
     labels:
       - "dependencies"
       - "ci"
