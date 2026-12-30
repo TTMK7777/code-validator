@@ -65,7 +65,7 @@ code-validator は、ソースコードを読んで「危険な書き方」（�
 3. 動きを目で確かめるとき: 小さなフォルダ（`requirements.txt` が無いこと）を指して `python validator.py --path tests` を打つ。指摘 0 件・終了コード 0 になる。危険な書き方（例: `eval(` を呼ぶ 1 行の `.py`）を置いた別の一時フォルダを指すと、終了コード 1 になる
 4. 自分自身を検査する CI（`.github/workflows/validate.yml`）は `python validator.py --git-diff` を使う。ルート直下で打つと `requirements.txt` があるため、`pip-audit`（任意で入れる依存検査ツール）が入っていれば外部の脆弱性データベースへ問い合わせる。通信を避けたい手元の確認では、この手順は打たず上の 3 を使う（このガイドの作成時にも打っていない）
 
-テストが見ていないこと: レポートの見た目（HTML / JSON の出力）、`--git-diff` を含む CLI の引数処理、`.github/workflows/` の内容は、自動テストの対象外です。直したら手で実行して確かめてください。外部サービスにしか分からない変更（CI の挙動、GitHub Pages の表示）は、GitHub 上での確認が必要です。
+テストが見ていないこと: レポートの見た目（HTML / JSON の出力）、`--git-diff` を含む CLI の引数処理、`.github/workflows/` の内容（必須チェックが PR ごとに必ず出る形かどうかを除く）は、自動テストの対象外です。直したら手で実行して確かめてください。外部サービスにしか分からない変更（CI の挙動、GitHub Pages の表示）は、GitHub 上での確認が必要です。
 
 ## 壊れたとき
 
@@ -91,6 +91,6 @@ code-validator は、ソースコードを読んで「危険な書き方」（�
 | CORS | ブラウザが別のサイトからの通信を許すかを決める仕組み。全許可は危険な設定として検出する |
 | CI | GitHub 上でテストや検査を自動実行する仕組み。このリポジトリの定義は `.github/workflows/` |
 | pip-audit / npm audit | Python / Node.js の依存ライブラリに既知の脆弱性がないか調べる外部ツール。本ツールはこれを呼び出す |
-| Dependabot | 依存ライブラリの更新を自動で提案する GitHub の機能 |
+| Dependabot | 依存ライブラリの更新を自動で提案する GitHub の機能。版の更新は月 1 回、種類ごとに 1 本の PR で届く。脆弱性の修正は、見つかったら別に届く |
 | CodeQL | GitHub のコード解析機能。`.github/workflows/codeql.yml` で動く |
 | `llms.txt` | AI 検索エンジン向けに書いたプロジェクト要約（ルート直下と `docs/` に同じ内容がある） |
