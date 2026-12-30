@@ -1,6 +1,7 @@
-# 版の更新は月 1 回、種類ごとに 1 本の PR にまとめる（毎週・1 部品ずつだと PR の 6 割が更新になっていた）。
+# 小さな版の更新（minor・patch）は月 1 回、種類ごとに 1 本の PR にまとめる（毎週・1 部品ずつだと PR の 6 割が更新になっていた）。
+# 大きな版の更新（major）は中身を見て決めるので、まとめずに 1 件ずつ別の PR にする。
 # まとめるのは version updates だけ。脆弱性の修正（security updates）は、今までどおり見つかったら別の PR で届く。
-# codeql-action の init と analyze は同じ版でないと失敗する。1 本にまとめるので、版がずれることも無い。
+# codeql-action の init と analyze は同じ版でないと失敗する。major でも割れないように、専用のグループを先に置く。
 version: 2
 updates:
   - package-ecosystem: "pip"
@@ -11,6 +12,7 @@ updates:
       pip:
         applies-to: version-updates
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     labels:
       - "dependencies"
       - "python"
@@ -23,9 +25,13 @@ updates:
     schedule:
       interval: "monthly"
     groups:
+      codeql-action:
+        applies-to: version-updates
+        patterns: ["github/codeql-action*"]
       github-actions:
         applies-to: version-updates
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     labels:
       - "dependencies"
       - "ci"
