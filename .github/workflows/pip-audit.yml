@@ -25,12 +25,39 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # PR のマージコミットと、その親（取り込み先）を比べる
+      # 必須チェックにするため、どの PR でも結果を返す。依存に触れない PR はここで終える
+      # （関係のない新しい脆弱性で、急ぎの直しまで止めないため）。比べられない時は監査する側に倒す
+      - name: Decide whether to audit
+        id: scope
+        run: |
+          audit=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD); then
+              # 省略するのは、依存を書けない種類のファイルだけが変わった時。知らない名前（base.in、
+              # *.txt、*.lock など）は、どこから読まれていても見落とさないよう監査する
+              if ! grep -qvE '\.(md|py|pyi|[cm]?[jt]s|[jt]sx|css|html|json|ya?ml|sql|sh|ps1|bat|csv|svg|png|jpe?g|gif|webp|ico|mp[34]|wav|pdf|pptx)$|(^|/)\.gitignore$' <<< "$files" \
+                && ! grep -qE '(^|/)setup\.py$|^\.github/workflows/pip-audit[^/]*\.yml$' <<< "$files" \
+                && ! git grep -qw dynamic -- ':(glob)**/pyproject.toml' \
+                && [ -z "$(git ls-files -- ':(glob)**/setup.py')" ]; then
+                audit=false
+                echo "依存ファイルの変更なし — 監査は省略（週次の実行で全体を見る）"
+              fi
+            else
+              echo "::warning::変更ファイルを比べられないため、監査を実行します"
+            fi
+          fi
+          echo "audit=$audit" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.scope.outputs.audit == 'true'
         with:
           python-version: "3.12"
       - name: Install pip-audit
+        if: steps.scope.outputs.audit == 'true'
         run: python -m pip install --quiet pip-audit
       - name: Audit dependency files
+        if: steps.scope.outputs.audit == 'true'
         run: |
           python - <<'AUDIT_EOF'
           import datetime
@@ -40,10 +67,15 @@ jobs:
           import re
           import subprocess
           import sys
+          import tomllib
           import urllib.request
 
           EXCLUDE_DIRS = re.compile(r"(^|/)(\.venv|venv|node_modules|archive|\.git)(/|$)")
           PIN_RE = re.compile(r"^([A-Za-z0-9_.\-]+)(\[[^\]]*\])?==([0-9][^ ]*)$")
+
+          # [tool.*] のうち、依存を書く場所ではないと分かっているもの
+          CONFIG_ONLY_TOOLS = {"bandit", "black", "codespell", "coverage", "isort", "mypy", "pylint",
+                               "pyright", "pytest", "ruff", "setuptools", "setuptools_scm"}
 
           def load_ignores():
               """.pip-audit-ignore: '<ID> # reason until=YYYY-MM-DD' 形式。期限切れは無効。"""
@@ -71,6 +103,10 @@ jobs:
               pinned, unpinned = [], []
               for raw in open(path, encoding="utf-8-sig"):
                   line = raw.split("#")[0].split(";")[0].strip()
+                  ref = re.match(r"(?:-r|--requirement)[\s=]*(\S+)", line)
+                  if ref and not re.search(r"(^|/)requirements[^/]*\.txt$", ref.group(1)):
+                      unpinned.append(line)  # 単独では監査対象に入らない参照先。解決させて一緒に見る
+                      continue
                   if not line or line.startswith(("-r", "--")):
                       continue
                   m = PIN_RE.match(line)
@@ -78,6 +114,32 @@ jobs:
                       (m.group(1), m.group(3)) if m else line
                   )
               return pinned, unpinned
+
+          def mentions_deps(table):
+              return isinstance(table, dict) and any(
+                  ("dependencies" in k and v) or mentions_deps(v) for k, v in table.items())
+
+          def pyproject_deps(path):
+              """(監査できる依存があるか, 監査できない宣言の一覧) を返す。
+
+              pip-audit が pyproject.toml から読むのは [project].dependencies だけで、ほかの宣言は
+              「0 件」と返る（2.10.1 で確認）。"""
+              data = tomllib.load(open(path, "rb"))
+              project, tools = data.get("project", {}), data.get("tool", {})
+              unread = [k for k, v in (("optional-dependencies", project.get("optional-dependencies")),
+                                       ("dependency-groups", data.get("dependency-groups"))) if v]
+              unread += [f"dynamic の {k}" for k in project.get("dynamic", []) if k.endswith("dependencies")]
+              if project:
+                  unread += [f"[tool.{t}]" for t, v in tools.items() if t != "setuptools" and mentions_deps(v)]
+              else:
+                  # Poetry や Flit などは [tool.*] に書く。知らない道具は「宣言あり」とみなす
+                  unread += [f"[tool.{t}]" for t in tools if t not in CONFIG_ONLY_TOOLS]
+              return bool(project.get("dependencies")), unread
+
+          def may_declare_deps(path):
+              """まだ監査できないファイルのうち、依存を書いていないと分かるものだけ外す。"""
+              return os.path.basename(path) != "setup.cfg" or (
+                  "[options" in open(path, encoding="utf-8").read())
 
           def run_pip_audit(args):
               proc = subprocess.run(
@@ -119,19 +181,26 @@ jobs:
 
           ignores = load_ignores()
           req_files = sorted(
-              f for f in glob.glob("**/requirements*.txt", recursive=True)
+              f for f in {f for name in ("*requirements*", "requirements/**/*") for ext in ("txt", "in", "lock", "pip")
+                          for f in glob.glob(f"**/{name}.{ext}", recursive=True)}
               if not EXCLUDE_DIRS.search(f.replace(os.sep, "/"))
           )
           pyprojects = sorted(
               f for f in glob.glob("**/pyproject.toml", recursive=True)
               if not EXCLUDE_DIRS.search(f.replace(os.sep, "/"))
-              and not any(os.path.dirname(f) == os.path.dirname(r) for r in req_files)
           )
-          if not req_files and not pyprojects:
+          # 中身をまだ監査できない形式。「0 件」と見せず失敗にする（2027-01 時点で使うリポは無い）
+          unsupported = sorted(
+              f for name in ("poetry.lock", "uv.lock", "pdm.lock", "Pipfile*", "pylock*.toml", "setup.py", "setup.cfg")
+              for f in glob.glob(f"**/{name}", recursive=True)
+              if not EXCLUDE_DIRS.search(f.replace(os.sep, "/")) and may_declare_deps(f)
+          )
+          if not req_files and not pyprojects and not unsupported:
               print("依存ファイルなし — 監査対象なしで成功終了")
               sys.exit(0)
 
           findings, warnings = [], []
+          unaudited = [f"{f}: この形式の監査には未対応" for f in unsupported]
           for f in req_files:
               pinned, unpinned = parse_requirements(f)
               if not pinned and not unpinned:
@@ -143,16 +212,23 @@ jobs:
                   warnings.append(f"{f}: pip-audit 解決不能 → OSV 直接照会にフォールバック ({err[:200]})")
                   vulns = osv_query(pinned)
                   if unpinned:
-                      warnings.append(f"{f}: 未固定 {len(unpinned)} 行は未監査: {unpinned}")
+                      unaudited.append(f"{f}: 未固定 {len(unpinned)} 行: {unpinned}")
               for v in vulns:
                   v["file"] = f
               findings.extend(vulns)
               print(f"[DONE] {f}: {len(vulns)} 件")
 
           for f in pyprojects:
+              readable, unread = pyproject_deps(f)
+              if unread:
+                  unaudited.append(f"{f}: pip-audit が読めない宣言: {', '.join(unread)}")
+              if not readable:
+                  if not unread:
+                      print(f"[SKIP] {f}: 依存宣言なし")
+                  continue
               vulns, err = run_pip_audit([os.path.dirname(f) or "."])
               if vulns is None:
-                  warnings.append(f"{f}: pip-audit 非対応/解決不能のためスキップ ({err[:200]})")
+                  unaudited.append(f"{f}: pip-audit 非対応/解決不能 ({err[:200]})")
                   continue
               for v in vulns:
                   v["file"] = f
@@ -174,6 +250,12 @@ jobs:
               print(f"\n::error::脆弱性 {len(active)} 件検出:")
               for v in active:
                   print(f"  {v['file']} :: {v['package']}=={v['version']} :: {v['id']} → fix {v['fix']}")
+          # 監査できなかった分を「0 件」と見せない。脆弱性とは別の言葉で落とす
+          if unaudited:
+              print(f"\n::error::監査できなかった依存 {len(unaudited)} 件（脆弱性が無いとは言えない）:")
+              for u in unaudited:
+                  print(f"  {u}")
+          if active or unaudited:
               sys.exit(1)
           print("\n脆弱性 0 件 — 監査クリア")
           AUDIT_EOF
